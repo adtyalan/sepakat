@@ -1,8 +1,9 @@
 import "server-only";
-import { Connection, SystemProgram, type ParsedTransactionWithMeta } from "@solana/web3.js";
+import { ComputeBudgetProgram, Connection, SystemProgram, type ParsedTransactionWithMeta } from "@solana/web3.js";
+import bs58 from "bs58";
 import { approvalMemo, MEMO_PROGRAM_ID } from "./memo.ts";
 import { DEVNET_RPC, getFinalizedDevnetTransaction } from "./network.ts";
-import { hasPaymentTerms, type ApprovalTerms } from "./payment.ts";
+import { budgetSetting, hasPaymentTerms, type ApprovalTerms } from "./payment.ts";
 import { isSignature } from "./signature.ts";
 
 export function serverConnection() {
@@ -33,7 +34,19 @@ export function inspectApproval(signature: string, expected: ApprovalTerms, tx: 
     if (!hasPaymentTerms(expected)) return invalid("INVALID_PAYMENT_TERMS");
     if (accountKeys[0]?.pubkey.toBase58() !== expected.client_wallet
       || accountKeys.filter(key => key.signer).length !== 1) return invalid("WRONG_PAYER");
-    if (instructions.length !== 2 || tx.meta.innerInstructions?.some(group => group.instructions.length)) {
+    const settings = new Set<string>();
+    for (const ix of instructions.filter(ix => ix.programId.equals(ComputeBudgetProgram.programId))) {
+      let setting;
+      if ("parsed" in ix) {
+        if (ix.parsed?.type === "setComputeUnitLimit") setting = "limit";
+        if (ix.parsed?.type === "setComputeUnitPrice") setting = "price";
+      } else if (!ix.accounts.length) {
+        setting = budgetSetting(bs58.decode(ix.data));
+      }
+      if (!setting || settings.has(setting)) return invalid("UNEXPECTED_INSTRUCTIONS");
+      settings.add(setting);
+    }
+    if (instructions.length !== 2 + settings.size || tx.meta.innerInstructions?.some(group => group.instructions.length)) {
       return invalid("UNEXPECTED_INSTRUCTIONS");
     }
     const transfer = instructions.find(ix => ix.programId.equals(SystemProgram.programId));

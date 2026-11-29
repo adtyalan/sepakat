@@ -1,10 +1,10 @@
 import "server-only";
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import bs58 from "bs58";
-import { Transaction, type Connection } from "@solana/web3.js";
+import { Message, PublicKey, type Connection } from "@solana/web3.js";
 import { supabaseAdmin } from "./supabase-server.ts";
 import { ApiError, type ReviewRecord } from "./review-server.ts";
-import { paymentTransaction, type PublicAttempt } from "./payment.ts";
+import { paymentTransaction, validateWalletMessage, type PublicAttempt } from "./payment.ts";
 import { requireDevnet } from "./network.ts";
 import { pendingPaymentAction } from "./payment-recovery.ts";
 import { serverConnection, verifyApproval } from "./verify-approval.ts";
@@ -66,29 +66,50 @@ export async function prepareAttempt(record: ReviewRecord) {
   return data;
 }
 
-export async function saveSignedAttempt(record: ReviewRecord, attemptId: unknown, encoded: unknown) {
+export async function saveSignedAttempt(record: ReviewRecord, attemptId: unknown, encoded: unknown, acceptedFee?: unknown, rpc = serverConnection()) {
   if (typeof encoded !== "string" || encoded.length === 0 || encoded.length > 1644) {
     throw new ApiError(400, "Transaksi bertanda tangan tidak valid.");
   }
   const attempt = await activeAttempt(record.id);
   if (!attempt || attempt.id !== attemptId) throw attemptChanged();
-  let signature: string;
-  try {
-    const raw = Buffer.from(encoded, "base64");
-    const tx = Transaction.from(raw);
-    const digest = createHash("sha256").update(tx.serializeMessage()).digest("hex");
-    if (digest !== attempt.message_hash || !tx.signature || !tx.verifySignatures()
-      || !tx.serialize().equals(raw)) throw new Error();
-    signature = bs58.encode(tx.signature);
-  } catch {
-    throw new ApiError(422, "Pesan atau tanda tangan berbeda dari transaksi yang disiapkan.");
+  // Solana wire format for this invoice: one signature, 64 signature bytes, then the signed message.
+  const raw = Buffer.from(encoded, "base64");
+  if (raw.toString("base64") !== encoded || raw[0] !== 1 || raw.length <= 65) {
+    throw new ApiError(422, "Format transaksi wallet tidak valid. Transaksi belum dikirim.");
   }
+  const message = raw.subarray(65);
+  const signatureBytes = raw.subarray(1, 65);
+  // RFC 8410 SubjectPublicKeyInfo header for a raw Ed25519 public key.
+  const payerKey = createPublicKey({ format: "der", type: "spki", key: Buffer.concat([
+    Buffer.from("302a300506032b6570032100", "hex"), new PublicKey(record.client_wallet).toBytes(),
+  ]) });
+  if (!verify(null, message, payerKey, signatureBytes)) {
+    throw new ApiError(422, "Tanda tangan wallet klien tidak valid. Transaksi belum dikirim.");
+  }
+  const signature = bs58.encode(signatureBytes);
   if (attempt.status === "signed") {
     if (signature !== attempt.signature) throw attemptChanged();
     return attempt;
   }
+  let fee = attempt.fee_lamports;
+  if (createHash("sha256").update(message).digest("hex") !== attempt.message_hash) {
+    const expected = paymentTransaction(record, attempt.blockhash).compileMessage();
+    if (createHash("sha256").update(expected.serialize()).digest("hex") !== attempt.message_hash) throw attemptChanged();
+    let actual: Message;
+    try {
+      actual = Message.from(message);
+      if (!message.equals(actual.serialize())) throw new Error("Format pesan tidak valid.");
+      validateWalletMessage(expected, actual);
+    } catch (error) {
+      throw new ApiError(422, "Isi transaksi berbeda. " + (error instanceof Error ? error.message : ""));
+    }
+    await requireDevnet(rpc);
+    const { value } = await rpc.getFeeForMessage(actual, "confirmed");
+    if (value === null || value !== acceptedFee) throw new ApiError(409, "Biaya berubah. Periksa kembali biaya sebelum mengirim.");
+    fee = value;
+  }
   const { data, error } = await supabaseAdmin.from("payment_attempts")
-    .update({ status: "signed", signature, signed_transaction: encoded })
+    .update({ status: "signed", signature, signed_transaction: encoded, fee_lamports: fee })
     .eq("id", attempt.id).eq("status", "prepared").select("*").maybeSingle<Attempt>();
   if (error) throw error;
   if (data) return data;

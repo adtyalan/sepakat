@@ -1,5 +1,6 @@
 import { ApiError, apiError, json, loadReview } from "@/lib/review-server";
 import { activeAttempt, prepareAttempt, publicAttempt, saveSignedAttempt, reconcilePayment } from "@/lib/payment-attempts";
+import { paymentTransaction } from "@/lib/payment";
 
 type Context = { params: Promise<{ id: string }> };
 
@@ -23,7 +24,12 @@ export async function POST(request: Request, ctx: Context) {
   try {
     const record = await invoice(request, ctx);
     if (record.status === "approved") return json({ status: "approved", signature: record.approval_signature });
-    return json({ status: "pending", attempt: publicAttempt(await prepareAttempt(record)) });
+    const attempt = await prepareAttempt(record);
+    const unsignedTransaction = attempt.status === "prepared"
+      ? Buffer.from(paymentTransaction(record, attempt.blockhash)
+        .serialize({ requireAllSignatures: false })).toString("base64")
+      : undefined;
+    return json({ status: "pending", attempt: publicAttempt(attempt), unsignedTransaction });
   } catch (err) {
     return apiError(err);
   }
@@ -34,7 +40,7 @@ export async function PUT(request: Request, ctx: Context) {
     const record = await invoice(request, ctx);
     if (record.status === "approved") return json({ status: "approved", signature: record.approval_signature });
     const body = await request.json().catch(() => null);
-    const attempt = await saveSignedAttempt(record, body?.attemptId, body?.signedTransaction);
+    const attempt = await saveSignedAttempt(record, body?.attemptId, body?.signedTransaction, body?.feeLamports);
     const result = await reconcilePayment(record, attempt);
     return json(result, result.status === "checking" ? 202 : 200);
   } catch (err) {

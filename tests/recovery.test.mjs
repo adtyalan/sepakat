@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { Keypair } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair } from "@solana/web3.js";
 import bs58 from "bs58";
 import { paymentTransaction } from "../src/lib/payment.ts";
 import { DEVNET_GENESIS_HASH } from "../src/lib/network.ts";
@@ -38,6 +38,12 @@ test("server rejects a changed signed message and persists a recoverable signatu
   await assert.rejects(saveSignedAttempt(record, stored.id, altered.serialize().toString("base64")), { status: 422 });
   const unsigned = paymentTransaction(record, blockhash).serialize({ requireAllSignatures: false });
   await assert.rejects(saveSignedAttempt(record, stored.id, unsigned.toString("base64")), { status: 422 });
+  const changedRecipient = paymentTransaction({ ...record, recipient_wallet: Keypair.generate().publicKey.toBase58() }, blockhash);
+  changedRecipient.sign(payer);
+  await assert.rejects(saveSignedAttempt(record, stored.id, changedRecipient.serialize().toString("base64")), /Isi transaksi berbeda/);
+  const damagedSignature = Buffer.from(encoded, "base64");
+  damagedSignature[1] ^= 1;
+  await assert.rejects(saveSignedAttempt(record, stored.id, damagedSignature.toString("base64")), /Tanda tangan wallet klien tidak valid/);
   assert.equal(stored.status, "prepared");
 
   const signed = await saveSignedAttempt(record, stored.id, encoded);
@@ -57,4 +63,12 @@ test("server rejects a changed signed message and persists a recoverable signatu
   const recovered = await activeAttempt(record.id);
   assert.equal((await reconcilePayment(record, recovered, rpc)).status, "checking");
   assert.deepEqual(broadcasts, [encoded, encoded]);
+  stored = { ...stored, status: "prepared", signature: null, signed_transaction: null };
+  tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 500 }));
+  tx.sign(payer);
+  const adjusted = tx.serialize().toString("base64");
+  const feeRpc = { getGenesisHash: rpc.getGenesisHash, getFeeForMessage: async () => ({ value: 5200 }) };
+  await assert.rejects(saveSignedAttempt(record, stored.id, adjusted, 5000, feeRpc), { status: 409 });
+  assert.equal(stored.status, "prepared");
+  assert.equal((await saveSignedAttempt(record, stored.id, adjusted, 5200, feeRpc)).fee_lamports, 5200);
 });
