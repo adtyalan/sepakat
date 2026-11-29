@@ -5,9 +5,15 @@ import Link from "next/link";
 import { useWallet } from "@solana/wallet-adapter-react";
 import { WalletButton } from "@/components/wallet-button";
 import { ApproveButton } from "@/components/approve-button";
+import { PaymentButton } from "@/components/payment-button";
+import { formatSol } from "@/lib/money";
+import type { ApprovalTerms, PublicAttempt } from "@/lib/payment";
 import { sha256File } from "@/lib/hash";
 
-type RequestDetail = {
+type RequestDetail = ApprovalTerms & {
+  attempt: PublicAttempt | null;
+  payment_status: string;
+  approval_signature: string | null;
   id: string;
   title: string;
   file_name: string;
@@ -40,12 +46,17 @@ function ReviewContent({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
-  const wallet = useWallet();
+
 
   // Sinkronisasi status client & hash URL tanpa effect cascading renders
   const isClient = useSyncExternalStore(emptySubscribe, () => true, () => false);
   const token = useSyncExternalStore(subscribeHash, getHashToken, () => "");
 
+  return <ReviewRequest key={id + ":" + token} id={id} token={token} isClient={isClient} />;
+}
+
+function ReviewRequest({ id, token, isClient }: { id: string; token: string; isClient: boolean }) {
+  const wallet = useWallet();
   const [detail, setDetail] = useState<RequestDetail | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
 
@@ -72,15 +83,14 @@ function ReviewContent({
         });
 
         if (!response.ok) {
-          throw new Error("Permintaan karya tidak ditemukan atau token tidak valid.");
+          const body = await response.json().catch(() => null);
+          throw new Error(body?.error || "Gagal memuat karya dari server.");
         }
 
         const data: RequestDetail = await response.json();
         if (isMounted) {
           setDetail(data);
-          if (data.status === "approved") {
-            setConsent(true);
-          }
+
         }
       } catch (err: unknown) {
         if (isMounted) {
@@ -161,7 +171,7 @@ function ReviewContent({
     );
   }
 
-  if (errorMsg && !detail) {
+  if (errorMsg || !detail) {
     return (
       <main className="flex-1 flex items-center justify-center p-6 bg-neutral-50 dark:bg-neutral-950">
         <div className="max-w-md w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-8 text-center shadow-sm">
@@ -203,14 +213,14 @@ function ReviewContent({
       {detail?.status === "approved" || approvedSig ? (
         <div className="p-4 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-300 dark:border-emerald-800 rounded-xl space-y-2">
           <div className="flex items-center gap-2 text-emerald-800 dark:text-emerald-300 font-bold">
-            <span>✓</span> Karya Telah Disetujui di Solana Devnet!
+            <span>✓</span> {detail.protocol_version === 2 ? "Disetujui & Dibayar" : "Persetujuan saja"}
           </div>
           <p className="text-xs text-neutral-600 dark:text-neutral-300">
-            Persetujuan versi karya ini telah tercatat secara permanen dengan transaksi Memo on-chain.
+            Buka bukti untuk memeriksa transaksi di Solana Devnet.
           </p>
-          {approvedSig && (
+          {(approvedSig || detail.approval_signature) && (
             <div className="text-xs font-mono break-all text-neutral-700 dark:text-neutral-300">
-              Signature: {approvedSig}
+              Signature: {approvedSig || detail.approval_signature}
             </div>
           )}
           <div className="pt-2">
@@ -299,7 +309,7 @@ function ReviewContent({
         </h2>
 
         <div className="text-xs space-y-1">
-          <span className="text-neutral-500">Alamat Wallet Tujuan Klien:</span>
+          <span className="text-neutral-500">Wallet klien / pembayar</span>
           <div className="p-2 bg-neutral-100 dark:bg-neutral-800/80 rounded font-mono break-all text-[11px] text-neutral-800 dark:text-neutral-200">
             {detail?.client_wallet}
           </div>
@@ -316,11 +326,21 @@ function ReviewContent({
             </div>
           ) : (
             <div className="p-3 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-lg text-red-800 dark:text-red-300">
-              ⚠️ Wallet yang terhubung ({connectedWalletStr.slice(0, 4)}...{connectedWalletStr.slice(-4)}) berbeda dari wallet tujuan klien. Harap ganti akun di wallet Anda.
+              ⚠️ Wallet yang terhubung ({connectedWalletStr.slice(0, 4)}...{connectedWalletStr.slice(-4)}) berbeda dari wallet klien. Harap ganti akun di wallet Anda.
             </div>
           )}
         </div>
       </div>
+
+      {detail.protocol_version === 2 && detail.amount_lamports && (
+        <section className="rounded-2xl border border-neutral-300 p-6 space-y-2 text-sm">
+          <h2 className="font-semibold">Tagihan freelancer</h2>
+          <p className="text-lg font-bold">{formatSol(detail.amount_lamports)} {detail.payment_asset} Devnet</p>
+          <p>Wallet penerima</p>
+          <p className="break-all font-mono text-xs">{detail.recipient_wallet}</p>
+          <p className="text-xs">Biaya jaringan dibayar terpisah oleh klien.</p>
+        </section>
+      )}
 
       {/* Bagian 3: Persetujuan & Penandatanganan On-Chain */}
       {detail?.status !== "approved" && !approvedSig && (
@@ -338,11 +358,16 @@ function ReviewContent({
               className="mt-1 h-4 w-4 rounded border-neutral-300 text-emerald-600 focus:ring-emerald-500 cursor-pointer"
             />
             <span>
-              Saya menyetujui versi file yang ditampilkan pada permintaan ini. Saya memahami bahwa persetujuan ini akan dicatat menggunakan Solana Memo di Devnet.
+              {detail.protocol_version === 2 && detail.amount_lamports
+                ? "Saya menyetujui versi file ini dan mengizinkan pembayaran " + formatSol(detail.amount_lamports) + " SOL Devnet ke wallet penerima di atas. Saya menanggung biaya jaringan."
+                : "Saya menyetujui versi file ini di Solana Devnet (persetujuan saja)."}
             </span>
           </label>
 
-          <ApproveButton
+          {detail.protocol_version === 2 ? (
+            <PaymentButton terms={detail} initial={detail.attempt} token={token}
+              confirmed={consent && hashMatches} onSuccess={setApprovedSig} />
+          ) : <ApproveButton
             id={detail!.id}
             fileSha256={detail!.file_sha256}
             clientWallet={detail!.client_wallet}
@@ -350,7 +375,7 @@ function ReviewContent({
             reviewedHash={localHash || ""}
             consent={consent}
             onSuccess={(sig) => setApprovedSig(sig)}
-          />
+          />}
         </div>
       )}
     </main>

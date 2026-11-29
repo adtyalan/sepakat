@@ -1,59 +1,63 @@
 import "server-only";
-import { Connection } from "@solana/web3.js";
-import { approvalMemo, MEMO_PROGRAM_ID } from "@/lib/memo";
+import { Connection, SystemProgram, type ParsedTransactionWithMeta } from "@solana/web3.js";
+import { approvalMemo, MEMO_PROGRAM_ID } from "./memo.ts";
+import { DEVNET_RPC, getFinalizedDevnetTransaction } from "./network.ts";
+import { hasPaymentTerms, type ApprovalTerms } from "./payment.ts";
+import { isSignature } from "./signature.ts";
 
-type ExpectedApproval = {
-  id: string;
-  file_sha256: string;
-  client_wallet: string;
-};
+export function serverConnection() {
+  return new Connection(process.env.SOLANA_RPC_URL || DEVNET_RPC, "finalized");
+}
 
-/**
- * Memvalidasi bukti transaksi on-chain pada cluster Solana Devnet.
- * Memeriksa status finalized, keberadaan signer wallet klien, dan kesesuaian memo.
- */
-export async function verifyApproval(
-  signature: string,
-  expected: ExpectedApproval,
-  connection = new Connection(process.env.SOLANA_RPC_URL!, "finalized")
-) {
-  const transaction = await connection.getParsedTransaction(signature, {
-    commitment: "finalized",
-    maxSupportedTransactionVersion: 0,
-  });
+function invalid(reason: string) {
+  return { kind: "invalid" as const, reason };
+}
 
-  if (!transaction) return { kind: "pending" as const };
-  if (!transaction.meta) return { kind: "unavailable" as const };
-  if (transaction.meta.err !== null) {
-    return { kind: "invalid" as const, reason: "TRANSACTION_FAILED" };
+export function inspectApproval(signature: string, expected: ApprovalTerms, tx: ParsedTransactionWithMeta) {
+  if (!tx.meta) return { kind: "unavailable" as const };
+  if (tx.transaction.signatures[0] !== signature) return invalid("WRONG_SIGNATURE");
+  if (tx.meta.err !== null) return invalid("TRANSACTION_FAILED");
+
+  const { accountKeys, instructions } = tx.transaction.message;
+  if (!accountKeys.some(key => key.signer && key.pubkey.toBase58() === expected.client_wallet)) {
+    return invalid("WRONG_SIGNER");
+  }
+  const memos = instructions.filter(ix => ix.programId.toBase58() === MEMO_PROGRAM_ID);
+  if (memos.length !== 1) return invalid("EXPECTED_ONE_MEMO");
+  if (!("parsed" in memos[0])) return { kind: "unavailable" as const };
+  if (memos[0].parsed !== approvalMemo(expected.id, expected.file_sha256, expected.protocol_version)) {
+    return invalid("WRONG_MEMO");
   }
 
-  const correctSigner = transaction.transaction.message.accountKeys.some(
-    (key) => key.signer && key.pubkey.toBase58() === expected.client_wallet
-  );
-  if (!correctSigner) {
-    return { kind: "invalid" as const, reason: "WRONG_SIGNER" };
+  if (expected.protocol_version !== 1) {
+    if (!hasPaymentTerms(expected)) return invalid("INVALID_PAYMENT_TERMS");
+    if (accountKeys[0]?.pubkey.toBase58() !== expected.client_wallet
+      || accountKeys.filter(key => key.signer).length !== 1) return invalid("WRONG_PAYER");
+    if (instructions.length !== 2 || tx.meta.innerInstructions?.some(group => group.instructions.length)) {
+      return invalid("UNEXPECTED_INSTRUCTIONS");
+    }
+    const transfer = instructions.find(ix => ix.programId.equals(SystemProgram.programId));
+    if (!transfer || !("parsed" in transfer) || transfer.parsed?.type !== "transfer") {
+      return invalid("EXPECTED_NATIVE_TRANSFER");
+    }
+    const info = transfer.parsed.info;
+    if (info?.source !== expected.client_wallet || info?.destination !== expected.recipient_wallet) {
+      return invalid("WRONG_TRANSFER_WALLETS");
+    }
+    if (!Number.isSafeInteger(info.lamports) || String(info.lamports) !== expected.amount_lamports) {
+      return invalid("WRONG_AMOUNT");
+    }
   }
+  return { kind: "valid" as const, signature, slot: tx.slot, blockTime: tx.blockTime ?? null };
+}
 
-  const memos = transaction.transaction.message.instructions.filter(
-    (instruction) => instruction.programId.toBase58() === MEMO_PROGRAM_ID
-  );
-  if (memos.length !== 1) {
-    return { kind: "invalid" as const, reason: "EXPECTED_ONE_MEMO" };
-  }
-
-  const memo = memos[0];
-  if (!("parsed" in memo) || typeof memo.parsed !== "string") {
+export async function verifyApproval(signature: string, expected: ApprovalTerms, connection = serverConnection()) {
+  if (!isSignature(signature)) return invalid("INVALID_SIGNATURE");
+  try {
+    const tx = await getFinalizedDevnetTransaction(connection, signature);
+    if (!tx) return { kind: "pending" as const };
+    return inspectApproval(signature, expected, tx);
+  } catch {
     return { kind: "unavailable" as const };
   }
-  if (memo.parsed !== approvalMemo(expected.id, expected.file_sha256)) {
-    return { kind: "invalid" as const, reason: "WRONG_MEMO" };
-  }
-
-  return {
-    kind: "valid" as const,
-    signature,
-    slot: transaction.slot,
-    blockTime: transaction.blockTime ?? null,
-  };
 }

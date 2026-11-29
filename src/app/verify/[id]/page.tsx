@@ -1,11 +1,20 @@
 "use client";
 
-import { Suspense, useEffect, useState, use } from "react";
+import { Suspense, useEffect, useState, use, useRef } from "react";
 import Link from "next/link";
+import { formatSol } from "@/lib/money";
+import { explorerUrl } from "@/lib/network";
 import { sha256File } from "@/lib/hash";
+import { isSignature } from "@/lib/signature";
+import { ProofLookup } from "@/components/proof-lookup";
+import type { TransferReceipt } from "@/lib/transfer-receipt";
 
 type ProofDetail = {
+  kind?: "approval";
   id: string;
+  protocolVersion: 1 | 2;
+  paymentStatus: "paid" | "unverified" | "not_required";
+  payment?: { amountLamports: string; recipientWallet: string };
   fileSha256: string;
   clientWallet: string;
   signature: string;
@@ -22,8 +31,15 @@ function VerifyContent({
   params: Promise<{ id: string }>;
 }) {
   const { id } = use(params);
+  return <VerifyRequest key={id} id={id} />;
+}
 
-  const [proof, setProof] = useState<ProofDetail | null>(null);
+function VerifyRequest({ id }: { id: string }) {
+  const selection = useRef(0);
+  const [retry, setRetry] = useState(0);
+  const [fileError, setFileError] = useState("");
+
+  const [proof, setProof] = useState<ProofDetail | TransferReceipt | { kind: "unpublished" } | null>(null);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
@@ -41,11 +57,14 @@ function VerifyContent({
       setErrorMsg(null);
       try {
         const res = await fetch(`/api/proofs/${id}`, { cache: "no-store" });
-        if (!res.ok) {
-          const errData = await res.json().catch(() => null);
-          throw new Error(errData?.error || "Bukti persetujuan tidak ditemukan.");
+        const data = await res.json();
+        if (res.status === 404 && data.kind === "unpublished") {
+          if (isMounted) setProof({ kind: "unpublished" });
+          return;
         }
-        const data: ProofDetail = await res.json();
+        if (!res.ok && !(res.status === 422 && data.chainStatus === "invalid")) {
+          throw new Error(data.error || "Gagal memeriksa bukti.");
+        }
         if (isMounted) setProof(data);
       } catch (err: unknown) {
         if (isMounted) {
@@ -61,11 +80,16 @@ function VerifyContent({
     return () => {
       isMounted = false;
     };
-  }, [id]);
+  }, [id, retry]);
 
   async function handleFileSelect(e: React.ChangeEvent<HTMLInputElement>) {
+    const operation = ++selection.current;
+    setLocalHash(null);
+    setFileError("");
+    setShowHashDetail(false);
     const file = e.target.files?.[0];
     if (!file) {
+      setCalculatingHash(false);
       setSelectedFileName(null);
       setLocalHash(null);
       return;
@@ -77,23 +101,18 @@ function VerifyContent({
     try {
       // Perhitungan SHA-256 murni di browser klien, file TIDAK dikirim ke server
       const hash = await sha256File(file);
-      setLocalHash(hash);
+      if (operation === selection.current) setLocalHash(hash);
     } catch {
-      alert("Gagal membaca dan menghitung hash berkas lokal.");
+      if (operation === selection.current) setFileError("Gagal membaca dan menghitung hash berkas lokal.");
     } finally {
-      setCalculatingHash(false);
+      if (operation === selection.current) setCalculatingHash(false);
     }
   }
-
-  const isHashMatch =
-    proof && localHash
-      ? localHash.toLowerCase() === proof.fileSha256.toLowerCase()
-      : null;
 
   if (loading) {
     return (
       <main className="flex-1 flex items-center justify-center p-6 text-neutral-500">
-        <p className="text-sm">Memverifikasi bukti persetujuan di Solana Devnet...</p>
+        <p className="text-sm">Memeriksa bukti di Solana Devnet...</p>
       </main>
     );
   }
@@ -104,11 +123,17 @@ function VerifyContent({
         <div className="max-w-md w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-8 text-center shadow-sm">
           <div className="text-red-500 text-3xl mb-3">🔍</div>
           <h2 className="text-lg font-bold text-neutral-900 dark:text-white mb-2">
-            Bukti Tidak Ditemukan
+            Bukti belum dapat ditampilkan
           </h2>
           <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-6">
-            {errorMsg || "Permintaan belum disetujui atau ID tidak valid."}
+            {errorMsg || "Periksa kembali ID permintaan atau signature transaksi."}
           </p>
+          <div className="mb-4 flex justify-center gap-4 text-sm">
+            <button type="button" className="underline" onClick={() => setRetry(n => n + 1)}>Periksa kembali</button>
+            {isSignature(id) && <a href={explorerUrl(id)} target="_blank" rel="noreferrer" className="underline">
+              Lihat transaksi di Explorer
+            </a>}
+          </div>
           <Link
             href="/"
             className="inline-block py-2 px-4 bg-neutral-200 dark:bg-neutral-800 text-neutral-800 dark:text-neutral-200 rounded-lg text-sm font-medium hover:bg-neutral-300 dark:hover:bg-neutral-700"
@@ -120,9 +145,27 @@ function VerifyContent({
     );
   }
 
-  const explorerUrl = `https://explorer.solana.com/tx/${encodeURIComponent(
-    proof.signature
-  )}?cluster=devnet`;
+  if (proof.kind === "unpublished") {
+    return (
+      <main className="mx-auto w-full max-w-xl space-y-5 p-6 md:py-12">
+        <Link href="/" className="text-sm text-emerald-700 underline">Kembali ke beranda</Link>
+        <h1 className="text-2xl font-bold">Belum ada bukti persetujuan publik</h1>
+        <p className="text-sm">Periksa ID permintaan. Jika sudah menandatangani lewat Sepakat, buka tautan review untuk mengecek kembali status transaksi.</p>
+        <button className="text-sm underline" onClick={() => setRetry(n => n + 1)}>Perbarui status bukti</button>
+        <section className="space-y-3 rounded-xl border border-neutral-300 p-5">
+          <h2 className="font-semibold">Sudah mengirim SOL?</h2>
+          <p className="text-sm">Buka riwayat transaksi di Phantom dan salin signature transfer yang sudah terkirim. Anda bisa melihat tanda terimanya tanpa mengirim SOL lagi.</p>
+          <ProofLookup transferOnly />
+        </section>
+      </main>
+    );
+  }
+
+  if (proof.kind === "transfer") return <TransferReceiptView receipt={proof} />;
+
+  const isHashMatch = localHash !== null && localHash.toLowerCase() === proof.fileSha256.toLowerCase();
+  const verifiedMatch = isHashMatch && proof.chainStatus === "valid"
+    && (proof.protocolVersion === 1 || proof.paymentStatus === "paid");
 
   const formattedBlockTime = proof.blockTime
     ? new Date(proof.blockTime * 1000).toLocaleString("id-ID", {
@@ -173,13 +216,23 @@ function VerifyContent({
 
         {proof.chainStatus === "valid" ? (
           <p className="text-sm text-neutral-600 dark:text-neutral-400">
-            Persetujuan wallet terverifikasi pada cluster Solana Devnet. Transaksi memuat instruksi Memo yang sah sesuai spesifikasi aplikasi.
+            Persetujuan wallet terverifikasi di Solana Devnet.
           </p>
         ) : (
           <p className="text-sm text-amber-700 dark:text-amber-400">
-            {proof.message || "Bukti transaksi belum dapat dipastikan secara penuh oleh node RPC saat ini."}
+            {proof.reason ? "Bukti tidak valid · " + proof.reason : proof.message}
+            <button className="ml-2 underline" onClick={() => setRetry(n => n + 1)}>Periksa kembali</button>
           </p>
         )}
+
+        <section className="rounded-lg border border-neutral-300 p-3 text-sm space-y-1">
+          <h3 className="font-semibold">Pembayaran</h3>
+          {proof.protocolVersion === 1 ? "Persetujuan saja (v1)"
+            : proof.paymentStatus === "paid" && proof.chainStatus === "valid" && proof.payment
+            ? <><p>Dibayar · {formatSol(proof.payment.amountLamports)} SOL Devnet</p>
+                <p className="break-all">Penerima · {proof.payment.recipientWallet}</p></>
+            : "Pembayaran belum terverifikasi."}
+        </section>
 
         <div className="space-y-3 text-xs">
           <div className="p-3 bg-neutral-100 dark:bg-neutral-800/60 rounded-lg space-y-1">
@@ -214,7 +267,7 @@ function VerifyContent({
 
         <div className="pt-2">
           <a
-            href={explorerUrl}
+            href={explorerUrl(proof.signature)}
             target="_blank"
             rel="noreferrer"
             className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-400 hover:underline"
@@ -243,6 +296,7 @@ function VerifyContent({
           />
         </div>
 
+        {fileError && <p role="alert" className="text-red-700">{fileError}</p>}
         {calculatingHash && (
           <div className="p-4 text-center text-xs text-neutral-500 animate-pulse bg-neutral-50 dark:bg-neutral-950/60 rounded-xl">
             Menghitung sidik jari SHA-256 dari byte berkas lokal...
@@ -254,24 +308,23 @@ function VerifyContent({
             {/* Kartu Hasil Komparasi */}
             <div
               className={`p-4 rounded-xl border flex items-start gap-3 ${
-                isHashMatch
+                verifiedMatch
                   ? "bg-emerald-50 dark:bg-emerald-950/40 border-emerald-300 dark:border-emerald-800 text-emerald-900 dark:text-emerald-200"
                   : "bg-amber-50 dark:bg-amber-950/40 border-amber-300 dark:border-amber-800 text-amber-900 dark:text-amber-200"
               }`}
             >
               <div className="text-xl">
-                {isHashMatch ? "✓" : "⚠️"}
+                {verifiedMatch ? "✓" : "⚠️"}
               </div>
               <div className="space-y-1">
                 <h3 className="text-sm font-bold">
-                  {isHashMatch
-                    ? "File ini cocok dengan versi yang disetujui."
-                    : "File ini berbeda dari versi yang disetujui."}
+                  {verifiedMatch
+                    ? (proof.protocolVersion === 2 ? "File cocok dengan versi yang disetujui dan dibayar." : "File cocok dengan versi yang disetujui.")
+                    : isHashMatch ? "Hash cocok dengan record aplikasi. Bukti on-chain belum terverifikasi."
+                    : "Hash file berbeda dari record aplikasi."}
                 </h3>
                 <p className="text-xs opacity-90">
-                  {isHashMatch
-                    ? `Berkas "${selectedFileName}" memiliki susunan byte yang identik persis dengan berkas saat persetujuan ditandatangani.`
-                    : `Berkas "${selectedFileName}" memiliki susunan byte yang berbeda dari yang disetujui. Perbedaan ini dapat berupa revisi konten, format ekspor, atau berkas yang berlainan.`}
+                  Berkas yang diperiksa · {selectedFileName}
                 </p>
               </div>
             </div>
@@ -289,7 +342,7 @@ function VerifyContent({
               {showHashDetail && (
                 <div className="mt-3 p-3 bg-neutral-100 dark:bg-neutral-800/80 rounded-lg space-y-2 text-xs font-mono">
                   <div>
-                    <span className="font-sans text-neutral-500 font-medium">Hash Disetujui (On-Chain / Record):</span>
+                    <span className="font-sans text-neutral-500 font-medium">Hash pada record aplikasi</span>
                     <div className="break-all text-neutral-800 dark:text-neutral-200 text-[11px] mt-0.5">
                       {proof.fileSha256}
                     </div>
@@ -306,6 +359,33 @@ function VerifyContent({
           </div>
         )}
       </div>
+    </main>
+  );
+}
+
+function TransferReceiptView({ receipt }: { receipt: TransferReceipt }) {
+  return (
+    <main className="mx-auto w-full max-w-2xl space-y-5 p-6 md:py-12">
+      <Link href="/" className="text-sm text-emerald-700 underline">Kembali ke beranda</Link>
+      <h1 className="text-2xl font-bold">Tanda terima transfer SOL Devnet</h1>
+      <section className="space-y-4 rounded-xl border border-neutral-300 p-5">
+        <p className="text-xl font-semibold">{formatSol(receipt.amountLamports)} SOL</p>
+        <p className="text-sm">Transfer berhasil dan sudah mencapai status finalized.</p>
+        <dl className="space-y-3 text-sm">
+          <div><dt>Pengirim</dt><dd className="break-all font-mono">{receipt.sender}</dd></div>
+          <div><dt>Penerima</dt><dd className="break-all font-mono">{receipt.recipient}</dd></div>
+          <div><dt>Biaya jaringan</dt><dd>{formatSol(receipt.feeLamports)} SOL</dd></div>
+          <div><dt>Slot</dt><dd>{receipt.slot}</dd></div>
+          {receipt.blockTime !== null && <div><dt>Waktu transaksi</dt>
+            <dd>{new Date(receipt.blockTime * 1000).toLocaleString("id-ID", { timeZoneName: "short" })}</dd>
+          </div>}
+          <div><dt>Signature</dt><dd className="break-all font-mono">{receipt.signature}</dd></div>
+        </dl>
+        <a href={explorerUrl(receipt.signature)} target="_blank" rel="noreferrer" className="inline-block text-sm text-emerald-700 underline">
+          Buka transaksi di Solana Explorer
+        </a>
+      </section>
+      <p className="text-sm">Tanda terima ini menunjukkan pengiriman SOL antara kedua wallet. Untuk memeriksa persetujuan versi karya, gunakan ID permintaan Sepakat.</p>
     </main>
   );
 }

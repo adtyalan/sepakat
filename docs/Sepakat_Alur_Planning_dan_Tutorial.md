@@ -8,6 +8,8 @@
 
 Dokumen ini berisi rancangan produk, jadwal kerja, kontrak API, dan tutorial implementasi. Contoh kode inti disertakan; halaman UI dan beberapa handler dijelaskan sebagai langkah implementasi. Ini merupakan panduan membangun MVP, bukan pernyataan bahwa aplikasi sudah dibangun atau sudah diuji dengan wallet sungguhan.
 
+> **Implementasi saat ini.** Contoh teknis dalam rencana awal ini menjelaskan persetujuan v1. Untuk memasang versi Setujui & Bayar (v2), gunakan [tutorial setup demo](SETUP-DEMO.md). Bab 8.2 di bawah sudah mengikuti alur v2.
+
 ## Daftar isi
 
 1. [Konsep dan batas MVP](#1-konsep-dan-batas-mvp)
@@ -977,11 +979,11 @@ Batas file 3 MiB dipilih agar demo sederhana tidak memerlukan alur upload besar.
 | Waktu | Tindakan | Pesan kepada juri |
 |---|---|---|
 | 0:00–0:25 | Tampilkan dua versi karya | “Persetujuan lewat chat sering tidak jelas merujuk file yang mana.” |
-| 0:25–0:55 | Freelancer mengunggah file dan membuat tautan | “Sepakat mengikat permintaan pada sidik jari isi file.” |
-| 0:55–1:35 | Klien membuka karya, memeriksa, menyetujui lewat wallet | “Klien menyetujui versi tertentu.” |
-| 1:35–2:05 | Buka bukti dan Explorer | “Signature, wallet, dan memo dapat diperiksa di Solana Devnet.” |
-| 2:05–2:35 | Verifikasi file asli lalu file yang diubah | “File asli cocok; perubahan isi terdeteksi.” |
-| 2:35–3:00 | Tutup dengan manfaat | “Kedua pihak punya rujukan yang jelas mengenai versi yang disetujui.” |
+| 0:25–0:55 | Freelancer unggah logo merah, isi wallet pembayar/penerima serta 0,1 SOL Devnet, lalu buat tautan | “Tagihan ini terikat pada hash versi karya tersebut.” |
+| 0:55–1:35 | Klien periksa hash, nominal, penerima dan biaya, lalu pilih Setujui & Bayar di wallet | “Satu tanda tangan mengotorisasi karya dan transfer.” |
+| 1:35–2:05 | Buka bukti dan Explorer | “Memo dan transfer SOL ke freelancer ada di signature Devnet yang sama.” |
+| 2:05–2:35 | Pilih logo merah lalu logo hijau dari `samples/demo/` | “Logo merah cocok dengan bukti pembayaran. Logo hijau memiliki hash berbeda.” |
+| 2:35–3:00 | Tutup dengan manfaat | “Kedua pihak dapat memeriksa versi karya dan pembayaran dengan tautan bukti yang sama.” |
 
 Waktu finality dan kondisi jaringan dapat menambah durasi. Siapkan satu permintaan yang sudah disetujui sebagai contoh cadangan dan sebutkan dengan jujur bahwa itu transaksi sebelumnya. Jika memakai rekaman, beri label rekaman; jangan menyajikannya sebagai transaksi langsung.
 

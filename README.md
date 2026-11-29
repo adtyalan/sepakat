@@ -1,36 +1,36 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Sepakat
 
-## Getting Started
+Freelancer mengunggah karya dan menentukan tagihan. Klien memeriksa file, lalu menyetujui versi tersebut dan membayar satu wallet freelancer dalam satu transaksi SOL Devnet. Siapa pun yang memiliki ID permintaan dapat memeriksa transaksi dan membandingkan file miliknya dengan hash pada bukti.
 
-First, run the development server:
+**Untuk demo pertama, ikuti [Tutorial setup dan demo](docs/SETUP-DEMO.md).** Panduan itu mencakup Supabase Free, dua wallet Phantom, konfigurasi lokal, Vercel, serta urutan rekaman tiga menit.
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Menjalankan aplikasi
+
+Gunakan Node.js 24 LTS dan npm. Jalankan perintah dari direktori yang berisi `package.json`.
+
+```powershell
+npm ci
+if (!(Test-Path .env.local)) { Copy-Item .env.example .env.local }
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Isi kelima variabel sesuai tutorial, siapkan database dan bucket, kemudian jalankan `npm run dev`. Buka [aplikasi lokal](http://localhost:3000).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| Halaman | Kegunaan |
+|---|---|
+| `/login` → `/new` | Freelancer masuk, mengunggah PNG/JPEG/PDF hingga 3 MiB dan membuat tagihan. |
+| `/review/[id]#token=…` | Klien membuka karya privat, memeriksa nominal, penerima dan biaya, lalu menandatangani. |
+| `/verify/[id]` | Juri melihat bukti publik dan mencocokkan file secara lokal. |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Pengujian
 
-## Learn More
+```powershell
+npm test
+npm run lint
+npm run typecheck
+npm run build
+npm run test:ui
+```
 
-To learn more about Next.js, take a look at the following resources:
+Tes pertama menjalankan logika transaksi dan migrasi pada PostgreSQL tertanam. Tes UI memakai build produksi, Chrome lokal dan layanan simulasi. Pengujian Devnet dengan Phantom dan Supabase dijelaskan dalam tutorial.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Permintaan v1 menyimpan persetujuan saja. Permintaan v2 menyimpan jumlah dalam lamports dan mengikat pembayaran ke hash karya. Detail transaksi dan pemulihan tersedia di [panduan arsitektur](docs/sepakat-mental-model.md).
