@@ -1,5 +1,25 @@
 import { expect, test } from "@playwright/test";
 
+test("freelancer can register from login and wait for email confirmation", async ({ page }) => {
+  const email = "baru@example.test";
+  await page.route("**/auth/v1/signup**", async route => {
+    const url = new URL(route.request().url());
+    expect(url.searchParams.get("redirect_to")).toBe("http://127.0.0.1:3179/login");
+    expect(route.request().postDataJSON().email).toBe(email);
+    await route.fulfill({ json: { id: "00000000-0000-4000-8000-000000000002", email } });
+  });
+  await page.goto("/login");
+  await page.getByRole("link", { name: "Daftar Freelancer" }).click();
+  await expect(page.getByRole("heading", { name: "Daftar Freelancer" })).toBeVisible();
+  const form = page.getByRole("main");
+  await form.getByLabel("Alamat Email").fill(email);
+  await form.getByLabel("Kata Sandi").fill("demo-password");
+  await page.getByRole("button", { name: "Buat Akun" }).click();
+  await expect(page.getByRole("status").filter({ hasText: email })).toBeVisible();
+  await page.getByRole("link", { name: "Masuk", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Masuk Freelancer" })).toBeVisible();
+});
+
 test("freelancer stays signed in on home, reload and a new tab until logout", async ({ context, page }) => {
   const email = "freelancer@example.test";
   const user = { id: "00000000-0000-4000-8000-000000000001", email, aud: "authenticated",

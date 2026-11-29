@@ -43,6 +43,16 @@ where email = 'freelancer@demo.com';
 
 Browser mengakses karya melalui tautan unduh yang berlaku lima menit. Server memakai key privat untuk mengunggah karya dan mengeluarkan tautan sementara. Bucket privat ini tidak memerlukan policy baca publik.
 
+### Aktifkan pendaftaran freelancer dari aplikasi
+
+Akun demo di atas tetap bisa dipakai. Untuk menerima freelancer baru, buka proyek Supabase yang URL-nya sama dengan `NEXT_PUBLIC_SUPABASE_URL` di `.env.local`. Pendaftaran memakai Supabase Auth dan tidak membutuhkan migrasi SQL.
+
+1. Buka **Authentication → Sign In / Providers**. Aktifkan **Allow new users to sign up** dan provider **Email**, lalu simpan. Aktifkan **Confirm email** jika freelancer harus memverifikasi alamatnya sebelum masuk. [Pengaturan Auth Supabase](https://supabase.com/docs/guides/auth/general-configuration)
+2. Buka **Authentication → URL Configuration**. Isi **Site URL** dengan `http://localhost:3000` selama pengembangan, kemudian ganti ke domain HTTPS Vercel ketika aplikasi dipublikasikan. Pada **Redirect URLs**, tambahkan `http://localhost:3000/login` dan URL produksi lengkap dengan akhiran `/login`, misalnya `https://nama-aplikasi.vercel.app/login`. Ganti nama domain dan port sesuai alamat yang dipakai, lalu simpan. [Panduan redirect](https://supabase.com/docs/guides/auth/redirect-urls)
+3. Jika **Confirm email** aktif dan peserta menggunakan email di luar tim proyek Supabase, buka **Authentication → SMTP Settings**, aktifkan **Custom SMTP**, lalu isi alamat pengirim terverifikasi, nama pengirim, host, port, username, dan password dari penyedia email. Simpan dan gunakan template konfirmasi bawaan Supabase. Pengirim bawaan Supabase membatasi penerima ke anggota tim proyek. [Panduan SMTP Supabase](https://supabase.com/docs/guides/auth/auth-smtp)
+4. Jalankan `npm run dev` dari folder aplikasi. Buka `http://localhost:3000/signup` di jendela privat, masukkan email yang bisa kamu akses dan kata sandi, lalu pilih **Buat Akun**. Jika konfirmasi aktif, buka tautan di email. Aplikasi akan membuka `/login`, memulihkan sesi, lalu mengarahkanmu ke `/new`. Jika konfirmasi dimatikan untuk proyek demo, pendaftaran langsung membuka `/new`.
+5. Di **Authentication → Users**, cari email yang baru didaftarkan. Untuk menguji sesi, kembali ke beranda pada browser yang sama dan muat ulang. Email freelancer seharusnya tetap terlihat.
+
 ## 3. Siapkan dua wallet dan SOL Devnet
 
 1. Pada browser klien, pasang ekstensi dari halaman unduh resmi Phantom dan buat wallet demo. Pemilik wallet menyimpan recovery phrase secara pribadi. Lakukan hal yang sama untuk wallet penerima, atau gunakan akun kedua di profil browser terpisah. [Unduh Phantom](https://phantom.com/download)
