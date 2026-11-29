@@ -5,7 +5,8 @@ import Link from "next/link";
 import { Buffer } from "buffer";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { explorerUrl, requireDevnet } from "@/lib/network";
-import { paymentTransaction, type ApprovalTerms, type PublicAttempt } from "@/lib/payment";
+import { Transaction } from "@solana/web3.js";
+import { validateWalletMessage, type ApprovalTerms, type PublicAttempt } from "@/lib/payment";
 import { formatSol } from "@/lib/money";
 
 type Props = {
@@ -16,7 +17,7 @@ type Props = {
   onSuccess: (signature: string) => void;
 };
 
-type Reply = { status: string; signature?: string; attempt?: PublicAttempt | null; message?: string; error?: string };
+type Reply = { status: string; signature?: string; unsignedTransaction?: string; attempt?: PublicAttempt | null; message?: string; error?: string };
 
 export function PaymentButton({ terms, initial, token, confirmed, onSuccess }: Props) {
   const { connection } = useConnection();
@@ -80,14 +81,29 @@ export function PaymentButton({ terms, initial, token, confirmed, onSuccess }: P
       setMessage("Masa berlaku transaksi berubah. Periksa biaya terbaru sebelum menandatangani.");
       return;
     }
-    const tx = paymentTransaction(terms, current.attempt.blockhash);
+    if (!current.unsignedTransaction) throw new Error("Muat ulang halaman review untuk mengambil transaksi terbaru.");
+    const tx = Transaction.from(Buffer.from(current.unsignedTransaction, "base64"));
+    const preparedMessage = Transaction.from(Buffer.from(current.unsignedTransaction, "base64")).compileMessage();
     const signed = await wallet.signTransaction(tx);
+    const signedMessage = signed.compileMessage();
+    let fee = current.attempt.fee_lamports;
+    if (!Buffer.from(preparedMessage.serialize()).equals(Buffer.from(signedMessage.serialize()))) {
+      validateWalletMessage(preparedMessage, signedMessage);
+      const quote = await connection.getFeeForMessage(signedMessage, "confirmed");
+      if (quote.value === null) throw new Error("Biaya transaksi belum dapat diperiksa. Siapkan pembayaran kembali.");
+      if (quote.value > fee && !window.confirm("Biaya jaringan berubah dari " + formatSol(fee)
+        + " menjadi " + formatSol(quote.value) + " SOL Devnet. Kirim dengan biaya ini?")) {
+        setMessage("Pembayaran dibatalkan sebelum dikirim.");
+        return;
+      }
+      fee = quote.value;
+    }
     const signedTransaction = Buffer.from(signed.serialize()).toString("base64");
     // After a lost HTTP response, check the shared attempt before offering a signature again.
     setUncertain(true);
-    const result = await call("/attempt", "PUT", { attemptId: attempt.id, signedTransaction });
+    const result = await call("/attempt", "PUT", { attemptId: attempt.id, signedTransaction, feeLamports: fee });
     if (result.signature && result.status === "checking") {
-      setAttempt({ ...attempt, status: "signed", signature: result.signature });
+      setAttempt({ ...attempt, status: "signed", signature: result.signature, fee_lamports: fee });
       setUncertain(false);
     }
   }

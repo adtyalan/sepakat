@@ -4,7 +4,7 @@ import { ComputeBudgetProgram, Keypair, PublicKey, SystemProgram, SystemInstruct
 import bs58 from "bs58";
 import { formatSol, parseSol } from "../src/lib/money.ts";
 import { approvalMemo, MEMO_PROGRAM_ID } from "../src/lib/memo.ts";
-import { paymentTransaction } from "../src/lib/payment.ts";
+import { paymentTransaction, validateWalletMessage } from "../src/lib/payment.ts";
 import { DEVNET_GENESIS_HASH } from "../src/lib/network.ts";
 import { isSignature } from "../src/lib/signature.ts";
 import { inspectApproval, verifyApproval } from "../src/lib/verify-approval.ts";
@@ -30,6 +30,30 @@ function parsed(instructions = [memo, transfer]) {
     transaction: { signatures: [signature], message: { accountKeys: [{ signer: true, pubkey: payer.publicKey }], instructions } } };
 }
 const inspect = (ix, expected = terms) => inspectApproval(signature, expected, parsed(ix)).kind;
+
+test("wallet fee adjustments preserve the blockhash, account permissions and invoice instructions", () => {
+  const expected = tx.compileMessage();
+  const adjusted = paymentTransaction(terms, blockhash);
+  const limit = ComputeBudgetProgram.setComputeUnitLimit({ units: 100000 });
+  adjusted.instructions.unshift(limit);
+  assert.doesNotThrow(() => validateWalletMessage(expected, adjusted.compileMessage()));
+  adjusted.instructions.push(limit);
+  assert.throws(() => validateWalletMessage(expected, adjusted.compileMessage()), /biaya/);
+  adjusted.instructions.pop();
+  adjusted.instructions.push(tx.instructions[1]);
+  assert.throws(() => validateWalletMessage(expected, adjusted.compileMessage()), /Instruksi berbeda/);
+  adjusted.instructions.pop();
+  adjusted.recentBlockhash = Keypair.generate().publicKey.toBase58();
+  assert.throws(() => validateWalletMessage(expected, adjusted.compileMessage()), /Blockhash/);
+});
+
+test("a finalized invoice with wallet fee instructions still proves the exact memo and transfer", () => {
+  const price = ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 500 });
+  const fee = { programId: price.programId, data: bs58.encode(price.data), accounts: [] };
+  assert.equal(inspect([fee, memo, transfer]), "valid");
+  assert.equal(inspect([fee, fee, memo, transfer]), "invalid");
+  assert.equal(inspect([fee, memo, transfer, transfer]), "invalid");
+});
 
 test("a wallet transfer with priority fees yields a receipt without approving an invoice", () => {
   const budget = { programId: ComputeBudgetProgram.programId };

@@ -1,7 +1,8 @@
 import { test, expect } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { Keypair, SystemInstruction, Transaction } from "@solana/web3.js";
+import { ComputeBudgetProgram, Keypair, SystemInstruction, Transaction } from "@solana/web3.js";
 import bs58 from "bs58";
+import { paymentTransaction } from "../src/lib/payment.ts";
 
 const id = "00000000-0000-4000-8000-000000000123";
 const original = Buffer.from("file karya demo");
@@ -84,6 +85,9 @@ test("review signs once and recovers a lost submit response in a fresh tab", asy
   let signature = null;
   let prepared = false;
   const attempt = { id, fee_lamports: 5000, blockhash: Keypair.generate().publicKey.toBase58() };
+  const unsigned = paymentTransaction({ id, file_sha256: hash, protocol_version: 2, payment_asset: "SOL",
+    payment_network: "devnet", amount_lamports: "100000000", recipient_wallet: recipient,
+    client_wallet: payer.publicKey.toBase58() }, attempt.blockhash).serialize({ requireAllSignatures: false });
   const sharedAttempt = () => prepared ? { ...attempt, status: signature ? "signed" : "prepared", signature } : null;
 
   await context.exposeFunction("signDemoTransaction", bytes => {
@@ -94,6 +98,7 @@ test("review signs once and recovers a lost submit response in a fresh tab", asy
     expect(transfer.fromPubkey.equals(payer.publicKey)).toBeTruthy();
     expect(transfer.toPubkey.toBase58()).toBe(recipient);
     expect(transfer.lamports).toBe(100000000n);
+    tx.instructions.unshift(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: 500 }));
     tx.sign(payer);
     return Array.from(tx.serialize());
   });
@@ -120,18 +125,23 @@ test("review signs once and recovers a lost submit response in a fresh tab", asy
   } }));
   await context.route("**/test-file", route => route.fulfill({ body: original }));
   await context.route("https://api.devnet.solana.com/**", route => route.fulfill({ json: {
-    jsonrpc: "2.0", id: route.request().postDataJSON().id, result: "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
+    jsonrpc: "2.0", id: route.request().postDataJSON().id,
+    result: route.request().postDataJSON().method === "getFeeForMessage"
+      ? { value: 5200, context: { slot: 42 } } : "EtWTRABZaYq6iMfeYKouRu166VU2xqa1wcaWoxPkrZBG",
   } }));
   await context.route("**/attempt", async route => {
     if (route.request().method() === "PUT") {
       puts++;
       const tx = Transaction.from(Buffer.from(route.request().postDataJSON().signedTransaction, "base64"));
+      expect(tx.instructions[0].programId.equals(ComputeBudgetProgram.programId)).toBe(true);
+      expect(route.request().postDataJSON().feeLamports).toBe(5200);
       expect(tx.verifySignatures()).toBe(true);
       signature = bs58.encode(tx.signature);
       return route.abort("connectionreset");
     }
     if (route.request().method() === "POST") prepared = true;
-    return route.fulfill({ json: { status: "pending", attempt: sharedAttempt() } });
+    return route.fulfill({ json: { status: "pending", attempt: sharedAttempt(),
+      unsignedTransaction: unsigned.toString("base64") } });
   });
   await context.route("**/finalize", route => {
     expect(route.request().postDataJSON().signature).toBe(signature);
@@ -145,6 +155,7 @@ test("review signs once and recovers a lost submit response in a fresh tab", asy
   await expect(pay).toBeDisabled();
   await page.getByRole("checkbox").check();
   await expect(page.getByText(/Perkiraan biaya jaringan · 0,000005/)).toBeVisible();
+  page.once("dialog", dialog => dialog.accept());
   await pay.click();
   await expect.poll(() => puts).toBe(1);
   const other = await context.newPage();
