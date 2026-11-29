@@ -1,21 +1,58 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabaseBrowser } from "@/lib/supabase-browser";
+import { useFreelancerSession } from "@/components/freelancer-session";
+import { formatSol, parseSol } from "@/lib/money";
 import { isValidClientWallet } from "@/lib/solana-validator";
 
 export default function NewRequestPage() {
   const router = useRouter();
 
-  // State autentikasi
-  const [checkingAuth, setCheckingAuth] = useState(true);
-  const [accessToken, setAccessToken] = useState<string | null>(null);
+  const session = useFreelancerSession();
+
+  if (session === undefined) {
+    return (
+      <main className="flex-1 flex items-center justify-center p-6 text-neutral-500">
+        <p className="text-sm">Memeriksa status login...</p>
+      </main>
+    );
+  }
+
+  if (!session) {
+    return (
+      <main className="flex-1 flex items-center justify-center p-6 bg-neutral-50 dark:bg-neutral-950">
+        <div className="max-w-md w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-8 text-center shadow-sm">
+          <h2 className="text-xl font-bold text-neutral-900 dark:text-white mb-2">
+            Perlu Login Freelancer
+          </h2>
+          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-6">
+            Anda harus masuk menggunakan akun terdaftar sebelum membuat tautan persetujuan karya.
+          </p>
+          <button
+            onClick={() => router.push("/login")}
+            className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg text-sm transition-colors"
+          >
+            Masuk ke Akun
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  return <RequestForm key={session.user.id} ownerId={session.user.id} />;
+}
+
+function RequestForm({ ownerId }: { ownerId: string }) {
 
   // State form
   const [title, setTitle] = useState("");
   const [clientWallet, setClientWallet] = useState("");
+  const [recipientWallet, setRecipientWallet] = useState("");
+  const [amountSol, setAmountSol] = useState("");
+  const lamports = parseSol(amountSol);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
 
   // State aksi & umpan balik
@@ -28,19 +65,6 @@ export default function NewRequestPage() {
     reviewUrl: string;
   } | null>(null);
   const [copied, setCopied] = useState(false);
-
-  useEffect(() => {
-    async function checkSession() {
-      const { data } = await supabaseBrowser.auth.getSession();
-      if (!data.session) {
-        setCheckingAuth(false);
-        return;
-      }
-      setAccessToken(data.session.access_token);
-      setCheckingAuth(false);
-    }
-    checkSession();
-  }, []);
 
   function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0] || null;
@@ -64,11 +88,6 @@ export default function NewRequestPage() {
     e.preventDefault();
     setErrorMsg(null);
 
-    if (!accessToken) {
-      setErrorMsg("Sesi login tidak aktif. Harap login kembali.");
-      return;
-    }
-
     if (!selectedFile) {
       setErrorMsg("Pilih file karya yang ingin diajukan.");
       return;
@@ -79,18 +98,28 @@ export default function NewRequestPage() {
       return;
     }
 
+    if (!lamports || !isValidClientWallet(recipientWallet) || clientWallet.trim() === recipientWallet.trim()) {
+      setErrorMsg("Periksa nominal SOL dan isi wallet penerima yang berbeda dari pembayar.");
+      return;
+    }
     setLoading(true);
 
     try {
+      const { data: auth, error } = await supabaseBrowser.auth.getSession();
+      if (error || !auth.session || auth.session.user.id !== ownerId) {
+        throw new Error("Sesi freelancer berubah. Periksa akun sebelum mengirim permintaan.");
+      }
       const formData = new FormData();
       formData.set("title", title.trim());
       formData.set("clientWallet", clientWallet.trim());
+      formData.set("recipientWallet", recipientWallet.trim());
+      formData.set("amountSol", amountSol.trim());
       formData.set("file", selectedFile);
 
       const response = await fetch("/api/requests", {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Bearer ${auth.session.access_token}`,
         },
         body: formData,
       });
@@ -129,39 +158,12 @@ export default function NewRequestPage() {
 
   function resetForm() {
     setTitle("");
+    setRecipientWallet("");
+    setAmountSol("");
     setClientWallet("");
     setSelectedFile(null);
     setResult(null);
     setCopied(false);
-  }
-
-  if (checkingAuth) {
-    return (
-      <main className="flex-1 flex items-center justify-center p-6 text-neutral-500">
-        <p className="text-sm">Memeriksa status login...</p>
-      </main>
-    );
-  }
-
-  if (!accessToken) {
-    return (
-      <main className="flex-1 flex items-center justify-center p-6 bg-neutral-50 dark:bg-neutral-950">
-        <div className="max-w-md w-full bg-white dark:bg-neutral-900 border border-neutral-200 dark:border-neutral-800 rounded-2xl p-8 text-center shadow-sm">
-          <h2 className="text-xl font-bold text-neutral-900 dark:text-white mb-2">
-            Perlu Login Freelancer
-          </h2>
-          <p className="text-sm text-neutral-600 dark:text-neutral-400 mb-6">
-            Anda harus masuk menggunakan akun terdaftar sebelum membuat tautan persetujuan karya.
-          </p>
-          <button
-            onClick={() => router.push("/login")}
-            className="w-full py-2.5 px-4 bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-lg text-sm transition-colors"
-          >
-            Masuk ke Akun
-          </button>
-        </div>
-      </main>
-    );
   }
 
   return (
@@ -174,10 +176,10 @@ export default function NewRequestPage() {
           ← Kembali ke Beranda
         </Link>
         <h1 className="text-2xl font-bold text-neutral-900 dark:text-white mt-2">
-          Buat Permintaan Persetujuan
+          Buat permintaan Setujui &amp; Bayar
         </h1>
         <p className="text-sm text-neutral-600 dark:text-neutral-400 mt-1">
-          Unggah karya dan tentukan wallet klien. Sepakat akan mengunci byte file dengan hash SHA-256 untuk diverifikasi.
+          Unggah versi final karya dan tentukan pembayaran dalam SOL Devnet.
         </p>
       </div>
 
@@ -257,7 +259,7 @@ export default function NewRequestPage() {
 
           <div>
             <label className="block text-sm font-medium text-neutral-800 dark:text-neutral-200 mb-1">
-              Alamat Publik Wallet Solana Klien <span className="text-red-500">*</span>
+              Wallet klien / pembayar <span className="text-red-500">*</span>
             </label>
             <input
               type="text"
@@ -268,9 +270,21 @@ export default function NewRequestPage() {
               className="w-full px-3 py-2 text-sm font-mono border border-neutral-300 dark:border-neutral-700 rounded-lg bg-transparent text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
             <p className="text-xs text-neutral-500 mt-1">
-              Hanya wallet ini yang dapat menandatangani memo persetujuan on-chain.
+              Wallet ini menandatangani transaksi dan membayar biaya jaringan.
             </p>
           </div>
+
+          <label className="block text-sm font-medium">
+            Wallet freelancer / penerima
+            <input required value={recipientWallet} onChange={e => setRecipientWallet(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-neutral-400 bg-transparent p-2 font-mono text-sm" />
+          </label>
+          <label className="block text-sm font-medium">
+            Nominal tagihan (SOL Devnet)
+            <input required inputMode="decimal" placeholder="0,1" value={amountSol}
+              onChange={e => setAmountSol(e.target.value)}
+              className="mt-1 w-full rounded-lg border border-neutral-400 bg-transparent p-2" />
+          </label>
 
           <div>
             <label className="block text-sm font-medium text-neutral-800 dark:text-neutral-200 mb-1">
@@ -287,6 +301,15 @@ export default function NewRequestPage() {
               Maksimal 3 MiB (PNG, JPEG, atau PDF). File diunggah byte asli tanpa kompresi.
             </p>
           </div>
+
+          {lamports && recipientWallet && clientWallet && (
+            <div className="rounded-lg bg-neutral-100 p-3 text-sm dark:bg-neutral-800 break-all">
+              Tagihan <strong>{formatSol(lamports)} SOL Devnet</strong>
+              <p>Pembayar · {clientWallet.trim()}</p>
+              <p>Penerima · {recipientWallet.trim()}</p>
+              <p>Setelah tautan dibuat, perubahan karya atau tagihan memerlukan permintaan baru.</p>
+            </div>
+          )}
 
           <button
             type="submit"

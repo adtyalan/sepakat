@@ -2,6 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { supabaseAdmin, requireUser } from "@/lib/supabase-server";
 import { detectAllowedFileType, MAX_FILE_SIZE } from "@/lib/file-type";
+import { parseSol } from "@/lib/money";
 import { isValidClientWallet } from "@/lib/solana-validator";
 
 /**
@@ -49,6 +50,15 @@ export async function POST(request: Request) {
         { error: "Alamat wallet klien tidak valid atau bukan alamat on-curve Solana." },
         { status: 400 }
       );
+    }
+
+    const recipient = formData.get("recipientWallet");
+    if (typeof recipient !== "string" || !isValidClientWallet(recipient) || recipient.trim() === clientWallet) {
+      return NextResponse.json({ error: "Isi wallet penerima yang valid dan berbeda dari pembayar." }, { status: 400 });
+    }
+    const lamports = parseSol(formData.get("amountSol"));
+    if (!lamports) {
+      return NextResponse.json({ error: "Nominal SOL harus positif, maksimal 9 angka desimal dan dalam batas aplikasi." }, { status: 400 });
     }
 
     // Validasi file
@@ -117,6 +127,12 @@ export async function POST(request: Request) {
         owner_id: user.id,
         title,
         client_wallet: clientWallet,
+        protocol_version: 2,
+        recipient_wallet: recipient.trim(),
+        amount_lamports: lamports,
+        payment_network: "devnet",
+        payment_asset: "SOL",
+        payment_status: "pending",
         file_name: fileRaw.name,
         file_mime: detectedType.mime,
         file_size: bytes.length,
@@ -172,7 +188,7 @@ export async function GET(request: Request) {
 
     const { data, error } = await supabaseAdmin
       .from("approval_requests")
-      .select("id, title, client_wallet, file_name, file_size, file_mime, status, created_at, verified_at, approval_signature")
+      .select("id, title, client_wallet, file_name, file_size, file_mime, status, created_at, verified_at, approval_signature, protocol_version, recipient_wallet, amount_lamports::text, payment_network, payment_asset, payment_status")
       .eq("owner_id", user.id)
       .order("created_at", { ascending: false });
 

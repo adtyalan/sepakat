@@ -10,7 +10,7 @@ export function isValidClientWallet(address: string): boolean {
   if (!address || typeof address !== "string") return false;
   try {
     const pubkey = new PublicKey(address.trim());
-    return PublicKey.isOnCurve(pubkey.toBytes());
+    return pubkey.toBase58() === address.trim() && PublicKey.isOnCurve(pubkey.toBytes());
   } catch {
     return false;
   }

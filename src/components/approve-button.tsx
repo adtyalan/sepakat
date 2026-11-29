@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Buffer } from "buffer";
 import { PublicKey, Transaction, TransactionInstruction } from "@solana/web3.js";
 import { useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { requireDevnet } from "@/lib/network";
 import { approvalMemo, MEMO_PROGRAM_ID } from "@/lib/memo";
 
 type ApproveButtonProps = {
@@ -86,6 +87,7 @@ export function ApproveButton({
 
       // Jika belum ada signature di recovery, kirim transaksi baru via wallet
       if (!signature) {
+        await requireDevnet(connection);
         const latest = await connection.getLatestBlockhash("confirmed");
         const instruction = new TransactionInstruction({
           programId: new PublicKey(MEMO_PROGRAM_ID),
@@ -171,7 +173,19 @@ export function ApproveButton({
       {lastSignature && (
         <button
           type="button"
-          onClick={() => handleApprove()}
+          disabled={loading || checking}
+          onClick={async () => {
+            setChecking(true);
+            try {
+              const result = await checkFinalize(lastSignature);
+              if (result.status === "approved") onSuccess(lastSignature);
+              else setErrorMsg("Menunggu finalisasi di Devnet.");
+            } catch {
+              setErrorMsg("Belum dapat memeriksa signature.");
+            } finally {
+              setChecking(false);
+            }
+          }}
           className="w-full py-2 text-xs text-neutral-600 dark:text-neutral-400 hover:underline text-center"
         >
           ↻ Cek ulang status signature yang sama

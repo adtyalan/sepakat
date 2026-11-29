@@ -1,16 +1,22 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabaseBrowser } from "@/lib/supabase-browser";
+import { useFreelancerSession } from "@/components/freelancer-session";
 
 export default function LoginPage() {
   const router = useRouter();
+  const session = useFreelancerSession();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (session) router.replace("/new");
+  }, [router, session]);
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault();
@@ -28,12 +34,17 @@ export default function LoginPage() {
         return;
       }
 
-      router.push("/new");
     } catch {
       setErrorMsg("Terjadi kendala jaringan saat mencoba masuk.");
     } finally {
       setLoading(false);
     }
+  }
+
+  if (session !== null) {
+    return <main className="m-auto p-6 text-sm" role="status">
+      {session ? "Membuka formulir permintaan…" : "Memeriksa sesi freelancer…"}
+    </main>;
   }
 
   return (
@@ -70,7 +81,7 @@ export default function LoginPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="freelancer@tim.dev"
+              placeholder="freelancer@demo.com"
               className="w-full px-3 py-2 text-sm border border-neutral-300 dark:border-neutral-700 rounded-lg bg-transparent text-neutral-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
             />
           </div>
